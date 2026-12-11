@@ -1,9 +1,9 @@
 
 import { useEffect, useState, useMemo } from 'react'
-import { useParams, Link } from 'react-router-dom'
+import { useParams, Link, useNavigate } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { Schedule, Volunteer, Role, Assignment, ScheduleDate } from '../../types'
-import { Download, ArrowLeft, CheckCircle, AlertTriangle, Save, Calendar, BarChart3 } from 'lucide-react'
+import { Download, ArrowLeft, CheckCircle, AlertTriangle, Save, Calendar, BarChart3, Trash2 } from 'lucide-react'
 import Papa from 'papaparse'
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/Card'
 import { Button } from '../ui/Button'
@@ -12,11 +12,13 @@ import clsx from 'clsx'
 
 export default function ScheduleEditor() {
     const { id } = useParams()
+    const navigate = useNavigate()
     const [schedule, setSchedule] = useState<Schedule | null>(null)
     const [dates, setDates] = useState<ScheduleDate[]>([])
     const [volunteers, setVolunteers] = useState<Volunteer[]>([])
     const [loading, setLoading] = useState(true)
     const [saving, setSaving] = useState(false)
+    const [deleting, setDeleting] = useState(false)
 
     useEffect(() => {
         if (id) loadData(id)
@@ -77,6 +79,32 @@ export default function ScheduleEditor() {
         if (!schedule) return
         const { error } = await supabase.from('schedules').update({ is_active: !schedule.is_active }).eq('id', schedule.id)
         if (!error) setSchedule({ ...schedule, is_active: !schedule.is_active })
+    }
+
+    const handleDelete = async () => {
+        if (!schedule || schedule.is_active) return
+        const confirmed = window.confirm(
+            `Weet je zeker dat je het rooster "${schedule.name}" wilt verwijderen?\n\n` +
+            `Alle ${dates.length} inzameldagen en toewijzingen worden definitief verwijderd. Dit kan niet ongedaan worden gemaakt.`
+        )
+        if (!confirmed) return
+
+        setDeleting(true)
+        // Guard on is_active so an active schedule can never be deleted
+        const { data, error } = await supabase
+            .from('schedules')
+            .delete()
+            .eq('id', schedule.id)
+            .eq('is_active', false)
+            .select('id')
+        setDeleting(false)
+
+        if (error || !data || data.length === 0) {
+            console.error(error)
+            alert('Rooster kon niet worden verwijderd' + (error ? ': ' + error.message : '.'))
+            return
+        }
+        navigate('/')
     }
 
     const exportCSV = () => {
@@ -181,6 +209,17 @@ export default function ScheduleEditor() {
                 </div>
 
                 <div className="flex gap-3">
+                    {!schedule.is_active && (
+                        <Button
+                            variant="danger"
+                            onClick={handleDelete}
+                            loading={deleting}
+                            icon={<Trash2 size={16} />}
+                            title="Alleen inactieve roosters kunnen worden verwijderd"
+                        >
+                            Verwijderen
+                        </Button>
+                    )}
                     <Button variant="secondary" onClick={exportCSV} icon={<Download size={16} />}>
                         CSV
                     </Button>

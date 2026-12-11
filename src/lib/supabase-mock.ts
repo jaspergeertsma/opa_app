@@ -143,8 +143,9 @@ class MockQueryBuilder {
             storeTable.forEach((row, i) => {
                 if (this.filters.every(f => f(row))) indexesToRemove.push(i)
             })
+            const removed = indexesToRemove.map(i => storeTable[i])
             indexesToRemove.reverse().forEach(i => storeTable.splice(i, 1))
-            return null
+            return removed
         }
         return this
     }
