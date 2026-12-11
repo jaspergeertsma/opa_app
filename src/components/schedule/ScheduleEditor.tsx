@@ -249,7 +249,7 @@ export default function ScheduleEditor() {
                                     <div className="flex flex-col md:flex-row justify-between mb-6 pb-4 border-b border-[var(--color-border)]">
                                         <h3 className="font-bold text-lg flex items-center gap-2 text-[var(--color-text-primary)]">
                                             <Calendar size={18} className="text-[var(--color-text-muted)]" />
-                                            {new Date(date.date).toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long' })}
+                                            {new Date(date.date).toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
                                         </h3>
 
                                         <div className="flex items-center gap-3 mt-2 md:mt-0">

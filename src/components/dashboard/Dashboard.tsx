@@ -10,8 +10,27 @@ import { Card, CardContent } from '../ui/Card'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 
+type ScheduleWithDates = Schedule & { schedule_dates?: { date: string }[] }
+
+const formatShortDate = (s: string) => {
+    const [y, m, d] = s.split('-').map(Number)
+    return new Date(y, m - 1, d).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+// Show the period covered by the schedule's dates; fall back to the year for empty schedules
+const schedulePeriod = (schedule: ScheduleWithDates) => {
+    const dates = (schedule.schedule_dates ?? []).map(d => d.date).sort()
+    if (dates.length === 0) return `Jaargang ${schedule.year}`
+    const first = dates[0]
+    const last = dates[dates.length - 1]
+    const count = `${dates.length} ${dates.length === 1 ? 'datum' : 'data'}`
+    return first === last
+        ? `${formatShortDate(first)} · ${count}`
+        : `${formatShortDate(first)} – ${formatShortDate(last)} · ${count}`
+}
+
 export default function Dashboard() {
-    const [schedules, setSchedules] = useState<Schedule[]>([])
+    const [schedules, setSchedules] = useState<ScheduleWithDates[]>([])
     const [loading, setLoading] = useState(true)
 
     useEffect(() => {
@@ -21,7 +40,7 @@ export default function Dashboard() {
     const fetchSchedules = async () => {
         const { data } = await supabase
             .from('schedules')
-            .select('*')
+            .select('*, schedule_dates(date)')
             .order('year', { ascending: false })
             .order('created_at', { ascending: false })
 
@@ -73,7 +92,7 @@ export default function Dashboard() {
 
                                 <div className="flex items-center text-sm text-[var(--color-text-muted)] mb-6">
                                     <Clock size={14} className="mr-2" />
-                                    <span>Jaargang {schedule.year}</span>
+                                    <span>{schedulePeriod(schedule)}</span>
                                 </div>
 
                                 <div className="mt-auto pt-4 border-t border-[var(--color-border)] flex items-center justify-between text-sm">

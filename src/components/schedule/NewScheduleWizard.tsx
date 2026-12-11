@@ -1,15 +1,55 @@
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { Volunteer } from '../../types'
 import { generateSchedule } from '../../lib/scheduler'
-import { ArrowRight, ArrowLeft, Calendar as CalendarIcon, Users, Wand2, Check } from 'lucide-react'
+import { ArrowRight, ArrowLeft, Calendar as CalendarIcon, Users, Wand2, Check, Plus, Trash2 } from 'lucide-react'
 import { Card, CardContent } from '../ui/Card'
 import { Button } from '../ui/Button'
 import { Input } from '../ui/Input'
 import { Badge } from '../ui/Badge'
 import clsx from 'clsx'
+
+// Format a Date as YYYY-MM-DD in local time (avoids timezone shifts of toISOString)
+const toDateString = (d: Date) => {
+    const yyyy = d.getFullYear()
+    const mm = String(d.getMonth() + 1).padStart(2, '0')
+    const dd = String(d.getDate()).padStart(2, '0')
+    return `${yyyy}-${mm}-${dd}`
+}
+
+const parseDate = (s: string) => {
+    const [y, m, d] = s.split('-').map(Number)
+    return new Date(y, m - 1, d)
+}
+
+// First Saturday of every month that falls within [start, end] (inclusive)
+const firstSaturdaysInRange = (start: string, end: string): string[] => {
+    if (!start || !end || start > end) return []
+    const result: string[] = []
+    const startDate = parseDate(start)
+    const cursor = new Date(startDate.getFullYear(), startDate.getMonth(), 1)
+    const endDate = parseDate(end)
+
+    while (cursor <= endDate) {
+        const d = new Date(cursor)
+        d.setDate(d.getDate() + (6 - d.getDay() + 7) % 7) // move to first Saturday
+        const str = toDateString(d)
+        if (str >= start && str <= end) result.push(str)
+        cursor.setMonth(cursor.getMonth() + 1)
+    }
+    return result
+}
+
+const defaultName = (start: string, end: string) => {
+    const startYear = start ? parseDate(start).getFullYear() : new Date().getFullYear() + 1
+    const endYear = end ? parseDate(end).getFullYear() : startYear
+    return startYear === endYear ? `Rooster ${startYear}` : `Rooster ${startYear}-${endYear}`
+}
+
+const formatDateLabel = (s: string) =>
+    s ? parseDate(s).toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : 'Nieuwe datum'
 
 export default function NewScheduleWizard() {
     const navigate = useNavigate()
@@ -17,11 +57,14 @@ export default function NewScheduleWizard() {
     const [loading, setLoading] = useState(false)
 
     // Data State
-    const [name, setName] = useState('')
-    const [year, setYear] = useState(new Date().getFullYear())
+    const nextYear = new Date().getFullYear() + 1
+    const [startDate, setStartDate] = useState(`${nextYear}-01-01`)
+    const [endDate, setEndDate] = useState(`${nextYear}-12-31`)
+    const [name, setName] = useState(defaultName(`${nextYear}-01-01`, `${nextYear}-12-31`))
+    const [nameTouched, setNameTouched] = useState(false)
     const [allVolunteers, setAllVolunteers] = useState<Volunteer[]>([])
     const [selectedVolunteers, setSelectedVolunteers] = useState<Set<string>>(new Set())
-    const [dates, setDates] = useState<string[]>(Array(12).fill(''))
+    const [dates, setDates] = useState<string[]>([])
 
     useEffect(() => {
         // Load volunteers on mount
@@ -32,32 +75,27 @@ export default function NewScheduleWizard() {
             }
         })
 
-        // Predetermine name & dates
-        const nextYear = new Date().getFullYear() + 1
-        setName(`Rooster ${nextYear}`)
-        setYear(nextYear)
-
-        // Generate Default Dates (First Saturday of each month)
-        const defaultDates: string[] = []
-        for (let month = 0; month < 12; month++) {
-            const d = new Date(nextYear, month, 1)
-            // Determine day of week (0=Sun, 6=Sat)
-            // If d.getDay() is 6 (Sat), offset is 0
-            // If d.getDay() is 0 (Sun), offset is 6
-            // If d.getDay() is 1 (Mon), offset is 5
-            // Formula: (6 - day + 7) % 7
-            const day = d.getDay()
-            const offset = (6 - day + 7) % 7
-            d.setDate(d.getDate() + offset) // Move to first Saturday
-
-            // Format YYYY-MM-DD manually to avoid timezone issues with toISOString
-            const yyyy = d.getFullYear()
-            const mm = String(d.getMonth() + 1).padStart(2, '0')
-            const dd = String(d.getDate()).padStart(2, '0')
-            defaultDates.push(`${yyyy}-${mm}-${dd}`)
-        }
-        setDates(defaultDates)
     }, [])
+
+    // Regenerate default dates (first Saturday of each month) whenever the period changes
+    useEffect(() => {
+        setDates(firstSaturdaysInRange(startDate, endDate))
+        if (!nameTouched) setName(defaultName(startDate, endDate))
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [startDate, endDate])
+
+    const periodError = useMemo(() => {
+        if (!startDate || !endDate) return 'Vul een begin- en einddatum in.'
+        if (startDate > endDate) return 'De einddatum moet na de begindatum liggen.'
+        return null
+    }, [startDate, endDate])
+
+    const validDates = useMemo(() => [...new Set(dates.filter(d => d))].sort(), [dates])
+
+    const canProceed =
+        (step === 1 && !periodError && name.trim() !== '') ||
+        (step === 2 && selectedVolunteers.size > 0) ||
+        (step === 3 && validDates.length > 0)
 
     const handleNext = () => setStep(s => s + 1)
     const handleBack = () => setStep(s => s - 1)
@@ -75,6 +113,9 @@ export default function NewScheduleWizard() {
         setDates(newDates)
     }
 
+    const removeDate = (index: number) => setDates(dates.filter((_, i) => i !== index))
+    const addDate = () => setDates([...dates, ''])
+
     // Generation Logic
     const generateAndSave = async () => {
         setLoading(true)
@@ -83,7 +124,7 @@ export default function NewScheduleWizard() {
             // 1. Create Schedule
             const { data: scheduleData, error: sError } = await supabase
                 .from('schedules')
-                .insert({ name, year, is_active: false })
+                .insert({ name: name.trim(), year: parseDate(startDate).getFullYear(), is_active: false })
                 .select()
                 .single()
 
@@ -96,7 +137,6 @@ export default function NewScheduleWizard() {
             const pool = allVolunteers.filter(v => selectedVolunteers.has(v.id))
 
             // 3. Generate using Engine (2-Phase)
-            const validDates = dates.filter(d => d)
             const result = generateSchedule(validDates, pool)
 
             // 4. Insert Dates
@@ -181,24 +221,41 @@ export default function NewScheduleWizard() {
                                 </div>
                                 <div>
                                     <h2 className="text-xl font-bold">Basisgegevens</h2>
-                                    <p className="text-sm text-[var(--color-text-secondary)]">Stel de naam en het jaar in voor het nieuwe rooster.</p>
+                                    <p className="text-sm text-[var(--color-text-secondary)]">Stel de naam en de periode in voor het nieuwe rooster.</p>
                                 </div>
                             </div>
 
                             <Input
                                 label="Naam"
                                 value={name}
-                                onChange={e => setName(e.target.value)}
+                                onChange={e => { setName(e.target.value); setNameTouched(true) }}
                                 placeholder="Bijv. Rooster 2026"
                                 autoFocus
                             />
 
-                            <Input
-                                label="Jaargang"
-                                type="number"
-                                value={year}
-                                onChange={e => setYear(parseInt(e.target.value))}
-                            />
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <Input
+                                    label="Begindatum"
+                                    type="date"
+                                    value={startDate}
+                                    onChange={e => setStartDate(e.target.value)}
+                                />
+                                <Input
+                                    label="Einddatum"
+                                    type="date"
+                                    value={endDate}
+                                    min={startDate || undefined}
+                                    onChange={e => setEndDate(e.target.value)}
+                                />
+                            </div>
+
+                            {periodError ? (
+                                <p className="text-sm text-red-400">{periodError}</p>
+                            ) : (
+                                <p className="text-sm text-[var(--color-text-muted)]">
+                                    Er worden standaard {firstSaturdaysInRange(startDate, endDate).length} inzameldagen voorgesteld (1e zaterdag van elke maand in deze periode). Die kun je in stap 3 nog aanpassen.
+                                </p>
+                            )}
                         </div>
                     )}
 
@@ -264,18 +321,39 @@ export default function NewScheduleWizard() {
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 {dates.map((date, i) => (
                                     <div key={i}>
-                                        <label className="text-xs font-medium text-[var(--color-text-secondary)] mb-1.5 block ml-1">
-                                            {new Date(0, i).toLocaleString('nl-NL', { month: 'long' })}
+                                        <label className="text-xs font-medium text-[var(--color-text-secondary)] mb-1.5 block ml-1 capitalize">
+                                            {formatDateLabel(date)}
                                         </label>
-                                        <input
-                                            type="date"
-                                            className="w-full bg-[var(--color-bg-app)] text-[var(--color-text-primary)] border border-[var(--color-border)] rounded-xl px-4 py-2.5 outline-none focus:border-[var(--color-primary-end)] focus:ring-1 focus:ring-[var(--color-primary-end)] transition-all"
-                                            value={date}
-                                            onChange={e => handleDateChange(i, e.target.value)}
-                                        />
+                                        <div className="flex gap-2">
+                                            <input
+                                                type="date"
+                                                className="w-full bg-[var(--color-bg-app)] text-[var(--color-text-primary)] border border-[var(--color-border)] rounded-xl px-4 py-2.5 outline-none focus:border-[var(--color-primary-end)] focus:ring-1 focus:ring-[var(--color-primary-end)] transition-all"
+                                                value={date}
+                                                onChange={e => handleDateChange(i, e.target.value)}
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={() => removeDate(i)}
+                                                className="shrink-0 px-3 rounded-xl border border-[var(--color-border)] text-[var(--color-text-muted)] hover:text-red-400 hover:border-red-400/50 transition-colors"
+                                                title="Datum verwijderen"
+                                                aria-label="Datum verwijderen"
+                                            >
+                                                <Trash2 size={16} />
+                                            </button>
+                                        </div>
                                     </div>
                                 ))}
                             </div>
+
+                            {dates.length === 0 && (
+                                <p className="text-sm text-[var(--color-text-muted)] text-center">
+                                    Geen data in deze periode. Voeg handmatig een datum toe.
+                                </p>
+                            )}
+
+                            <Button variant="secondary" onClick={addDate} icon={<Plus size={16} />}>
+                                Datum toevoegen
+                            </Button>
                         </div>
                     )}
 
@@ -289,7 +367,7 @@ export default function NewScheduleWizard() {
                             <div>
                                 <h2 className="text-2xl font-bold mb-2">Klaar om te genereren?</h2>
                                 <p className="text-[var(--color-text-secondary)] max-w-md mx-auto leading-relaxed">
-                                    We gaan nu een concept-rooster maken voor <strong className="text-white">{name}</strong> met <strong className="text-white">{selectedVolunteers.size}</strong> vrijwilligers over <strong className="text-white">{dates.filter(d => d).length}</strong> dagen.
+                                    We gaan nu een concept-rooster maken voor <strong className="text-white">{name}</strong> met <strong className="text-white">{selectedVolunteers.size}</strong> vrijwilligers over <strong className="text-white">{validDates.length}</strong> dagen, van <strong className="text-white">{parseDate(startDate).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric' })}</strong> t/m <strong className="text-white">{parseDate(endDate).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric' })}</strong>.
                                 </p>
                             </div>
 
@@ -315,11 +393,11 @@ export default function NewScheduleWizard() {
                         </Button>
 
                         {step < 4 ? (
-                            <Button onClick={handleNext} variant="primary">
+                            <Button onClick={handleNext} variant="primary" disabled={!canProceed}>
                                 Volgende <ArrowRight size={16} className="ml-2" />
                             </Button>
                         ) : (
-                            <Button onClick={generateAndSave} loading={loading} variant="primary" className="bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 border-none shadow-lg shadow-purple-900/40">
+                            <Button onClick={generateAndSave} loading={loading} disabled={validDates.length === 0} variant="primary" className="bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 border-none shadow-lg shadow-purple-900/40">
                                 {loading ? 'Genereren...' : 'Genereer Rooster'} <Wand2 size={16} className="ml-2" />
                             </Button>
                         )}
